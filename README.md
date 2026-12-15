@@ -13,6 +13,50 @@ apt-get install libdbi-perl libdbd-mysql-perl
 yum install perl-DBI perl-DBD-MySQL
 ```
 
+### macOS
+
+Install the modules in `~/perl5` with the system Perl, without sudo. DBD::mysql
+is compiled against the MySQL 8.4 client from Homebrew. DBI is installed too
+because the one in macOS has no headers (`DBIXS.h`) to compile DBD::mysql.
+
+```
+brew install cpanminus mysql-client@8.4
+export PATH="$(brew --prefix mysql-client@8.4)/bin:$PATH"
+# Libraries that libmysqlclient links to (check with: otool -L $(brew --prefix mysql-client@8.4)/lib/libmysqlclient.dylib)
+export LIBRARY_PATH="$(brew --prefix openssl@4)/lib:$(brew --prefix zstd)/lib"
+cpanm --local-lib=~/perl5 local::lib
+eval "$(perl -I ~/perl5/lib/perl5 -Mlocal::lib)"
+cpanm --local-lib=~/perl5 --notest DBI DBD::mysql
+perl -MDBI -MDBD::mysql -e 'print "DBI $DBI::VERSION, DBD::mysql $DBD::mysql::VERSION\n"'
+```
+
+Load `~/perl5` in every new shell (or add the line to `~/.zshrc` / `~/.bash_profile`):
+
+```
+eval "$(perl -I ~/perl5/lib/perl5 -Mlocal::lib)"
+```
+
+Common errors:
+
+- `Can't link/include C library 'zstd', 'ssl', 'crypto'`: `LIBRARY_PATH` is
+  missing or points to another OpenSSL version than the one `libmysqlclient` uses.
+- `fatal error: 'DBIXS.h' file not found`: DBI is not installed in `~/perl5`.
+- `Can't locate DBD/mysql.pm`: the `eval "$(perl ... -Mlocal::lib)"` line was
+  not run in this shell.
+- macOS may print `loading libssl in an unsafe way`. It is a warning only.
+
+Alternative without installing modules, with Docker:
+
+```
+docker build -t chainsaw-perl - <<'EOF'
+FROM debian:bookworm-slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libdbd-mysql-perl && rm -rf /var/lib/apt/lists/*
+EOF
+docker run --rm -it -v "$PWD":/c chainsaw-perl perl /c/mysql_data_chunk --host=host.docker.internal ...
+```
+
+Tested on macOS with Perl 5.34.1, mysql-client@8.4 8.4.13, DBI 1.656 and DBD::mysql 5.014.
+
 ## Usage
 
 We have two cases to modify data:
