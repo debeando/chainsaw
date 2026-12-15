@@ -37,7 +37,6 @@
 #
 # TODO:
 # =====
-# - Add parameter to --ask-pass.
 # - Reverse chunk process.
 # - Replication lag detection to wait n seconds or reduce chunk.
 #   --slaves=dsn
@@ -66,7 +65,7 @@ if ( $@ ) {
 }
 
 # --- Define command line ------------------------------------------------------
-our $VERSION = '0.3.1';
+our $VERSION = '0.4.0';
 my $OPTIONS = <<"_OPTIONS";
 
 MySQL Data Chunk Script
@@ -77,7 +76,9 @@ Usage: $0 --schema=sakila --table=film --key=film_id --template=template.txt
 
   -?, --help           Display this help-screen and exit
   -u, --user=#         User name for database login
-  -p, --password=#     Password for database login
+  -p, --password=#     Password for database login (visible in the process
+                       list; prefer --ask-pass or the MYSQL_PWD variable)
+      --ask-pass       Prompt for the password
   -h, --host=#         Hostname to connecting to the server
   -P, --port=#         Port nomber to connecting to the server
   -d, --schema=#       Schema name
@@ -87,10 +88,12 @@ Usage: $0 --schema=sakila --table=film --key=film_id --template=template.txt
   -f  --fileids=#      File with Primary/Foreign Key list
   -S, --sleep=#        Time sleep between chunk
   -c, --chunk=#        Define chunk size
-  -s, --start=#        Start chunk from ID
-  -e, --end=#          End chunk to ID
-      --dry-run        Run in test mode (autocommit=0)
+  -s, --start=#        Start chunk from ID (inclusive)
+  -e, --end=#          End chunk to ID (inclusive)
+      --dry-run        Print the SQL of each chunk without executing it
       --debug          Debug mode.
+
+Password: --password, then --ask-pass, then the MYSQL_PWD environment variable.
 
 SQL Template example:
 
@@ -123,6 +126,7 @@ Getopt::Long::Configure(qw(no_ignore_case));
 
 GetOptions(\%opt,
   "help",
+  "ask-pass",
   "dry-run",
   "debug",
   "host|h=s",
@@ -151,8 +155,21 @@ unless (
   usage();
 }
 
-# Validar combinacion de variables:
-# if file_ids > 0 no puede haber definido start ni end.
+# --- Password -----------------------------------------------------------------
+if (!defined $opt{password} && $opt{'ask-pass'}) {
+  print STDERR "Enter password: ";
+  my $tty = -t STDIN;
+  system('stty', '-echo') if $tty;
+  my $password = <STDIN>;
+  system('stty', 'echo') if $tty;
+  print STDERR "\n";
+  chomp($password) if defined $password;
+  $opt{password} = defined $password ? $password : '';
+}
+
+if (!defined $opt{password} && defined $ENV{MYSQL_PWD}) {
+  $opt{password} = $ENV{MYSQL_PWD};
+}
 
 # --- Define basic variables ---------------------------------------------------
 my $chunk_duration       = 0;
@@ -181,7 +198,7 @@ my $file_handle_ids;
 
 # --- Read ID's from file ------------------------------------------------------
 if (defined $opt{fileids} && length($opt{fileids}) > 0) {
-  open $file_handle_ids, '<', $opt{fileids} or die "Could not open file with in ID's: $opt{file_ids}\n";
+  open $file_handle_ids, '<', $opt{fileids} or die "Could not open file with in ID's: $opt{fileids}\n";
 
   print "Waiting...\n";
 
@@ -217,11 +234,11 @@ if ($file_ids_count > 0) {
     die "SQL template not contain [FILE_IDS] variable.\n";
   }
 
-  if (index($sql_template, '[START]') == 0) {
+  if (index($sql_template, '[START]') != -1) {
     die "SQL template has contain [START] variable, please remove it.\n";
   }
 
-  if (index($sql_template, '[END]') == 0) {
+  if (index($sql_template, '[END]') != -1) {
     die "SQL template has contain [END] variable, please remove it.\n";
   }
 } else {
@@ -236,22 +253,17 @@ if ($file_ids_count > 0) {
 
 # --- Connect to the database --------------------------------------------------
 my $dbh;
-my $autocommit = 1;
 
 $dsn  = ";host=$opt{host}";
 $dsn .= ";port=$opt{port}";
 $dsn .= ";database=$opt{schema}";
-
-if ($opt{'dry-run'}) {
-  $autocommit = 0;
-}
 
 eval {
   $dbh = DBI->connect("dbi:mysql:$dsn;", $opt{user}, $opt{password},
   {
     RaiseError => 0,
     PrintError => 0,
-    AutoCommit => $autocommit,
+    AutoCommit => 1,
   }) or die $DBI::errstr . "\n";
 };
 
@@ -260,6 +272,8 @@ if ( $@ =~ m/locate DBD\/mysql/i ) {
     . "  Debian/Ubuntu apt-get install libdbd-mysql-perl\n"
     . "  RHEL/CentOS   yum install perl-DBD-MySQL\n";
 }
+
+die "Could not connect to MySQL: $@" unless $dbh;
 
 # --- Calculate loop -----------------------------------------------------------
 if ($file_ids_count > 0) {
@@ -271,6 +285,12 @@ if ($file_ids_count > 0) {
   $sth->execute or die "SQL Error: $DBI::errstr\n";
   $row_count = $sth->fetchrow_array();
   $sth->finish;
+
+  unless (defined $row_count) {
+    &summary("Table $opt{schema}.$opt{table} is empty, nothing to do.");
+    $dbh->disconnect;
+    exit 0;
+  }
 }
 
 $row_delta   = $opt{chunk} * 2;
@@ -283,62 +303,35 @@ $chunk_total = ceil($row_total / $opt{chunk});
 
 # --- Chunk loop ---------------------------------------------------------------
 if ($file_ids_count > 0) {
-  open $file_handle_ids, '<', $opt{fileids} or die "Could not open file with in ID's: $opt{file_ids}\n";
+  open $file_handle_ids, '<', $opt{fileids} or die "Could not open file with in ID's: $opt{fileids}\n";
 
   my @ids = ();
-  my $count = 0;
-  my $chunk_position = 1;
-  my $in = "";
+  my $chunk_position = 0;
 
-  while( my $line = <$file_handle_ids>)  {
-    # Get start of execution time
+  # Run one batch of IDs. In file mode --start and --end are positions in the
+  # file (the Nth valid ID), and they skip whole batches.
+  my $run_ids = sub {
+    $chunk_position++;
     $chunk_start_time = time;
 
-    # Clear line
-    $line =~ s/[\r\n]+//g;
+    # Calculate chunk
+    $chunk_start      = (($chunk_position * $opt{chunk}) - $opt{chunk}) + 1;
+    $chunk_end        = $chunk_start + scalar(@ids) - 1;
+    $chunk_percentage = ((100 * $chunk_position) / $chunk_total);
+    $chunk_percentage = sprintf("%.0f", $chunk_percentage);
 
-    # Check the value line is number and add to array
-    if ($line =~ /^[+-]?\d+$/ ) {
-      push @ids, $line;
-    }
+    my $skip = ($opt{start} > 0 && $chunk_end < $opt{start})
+            || ($opt{end}   > 0 && $chunk_start > $opt{end});
 
-    if (++$count == $opt{chunk}) {
-      $chunk_position++;
-      $in = join(',', @ids);
-      $count = 0;
-      @ids = ();
-
-      # Calculate chunk
-      $chunk_start      = (($chunk_position * $opt{chunk}) - $opt{chunk}) + 1;
-      $chunk_end        = ($chunk_position * $opt{chunk});
-      $chunk_percentage = ((100 * $chunk_position) / $chunk_total);
-      $chunk_percentage = sprintf("%.0f", $chunk_percentage);
-
-      # Resume process with start and end table id
-      if ($opt{start} > 0 && $chunk_end <= $opt{start}) {
-        # &log($chunk_position, $chunk_percentage, $chunk_start, $chunk_end, 'Ignored!');
-        next;
-      }
-
-      if ($opt{end} > 0 && $chunk_start > $opt{end}) {
-        # &log($chunk_position, $chunk_percentage, $chunk_start, $chunk_end, 'Ignored!');
-        next;
-      }
-
+    unless ($skip) {
       # Add variables into template
+      my $in = join(',', @ids);
       $sql = $sql_template;
       $sql =~ s/\[TABLE\]/$table/g;
       $sql =~ s/\[FILE_IDS\]/$in/g;
 
-      # Execute query
       &log($chunk_position, $chunk_percentage, $chunk_eta, $chunk_start, $chunk_end);
-      &debug($sql);
-
-      $sth = $dbh->prepare($sql);
-      $sth->execute or die "SQL: $sql\nSQL Error: $DBI::errstr\n";
-      $row_affected += $sth->rows;
-
-      &debug("Rows Matched: " . $sth->rows);
+      $row_affected += &execute_chunk($sql);
 
       # Wait N seconds
       Time::HiRes::sleep($opt{sleep});
@@ -348,7 +341,21 @@ if ($file_ids_count > 0) {
       $chunk_duration = ceil(($chunk_end_time + $chunk_duration) / 2);
       $chunk_eta      = (($chunk_total - $chunk_position) - 1) * $chunk_duration;
     }
+
+    @ids = ();
+  };
+
+  while( my $line = <$file_handle_ids>)  {
+    # Clear line and keep only numeric values
+    $line =~ s/[\r\n]+//g;
+    next unless ($line =~ /^[+-]?\d+$/);
+
+    push @ids, $line;
+    $run_ids->() if (scalar(@ids) == $opt{chunk});
   }
+
+  # Last batch, smaller than --chunk.
+  $run_ids->() if (scalar(@ids) > 0);
 
   close $file_handle_ids;
 } else {
@@ -363,15 +370,17 @@ if ($file_ids_count > 0) {
     $chunk_percentage = sprintf("%.0f", $chunk_percentage);
 
     # Resume process with start and end table id
-    if ($opt{start} > 0 && $chunk_end <= $opt{start}) {
-      # &log($chunk_position, $chunk_percentage, $chunk_start, $chunk_end, 'Ignored!');
+    if ($opt{start} > 0 && $chunk_end < $opt{start}) {
       next;
     }
 
     if ($opt{end} > 0 && $chunk_start > $opt{end}) {
-      # &log($chunk_position, $chunk_percentage, $chunk_start, $chunk_end, 'Ignored!');
       next;
     }
+
+    # Never go outside --start and --end, even inside the first or last chunk.
+    $chunk_start = $opt{start} if ($opt{start} > 0 && $chunk_start < $opt{start});
+    $chunk_end   = $opt{end}   if ($opt{end}   > 0 && $chunk_end   > $opt{end});
 
     # Add variables into template
     $sql = $sql_template;
@@ -379,15 +388,8 @@ if ($file_ids_count > 0) {
     $sql =~ s/\[START\]/$chunk_start/g;
     $sql =~ s/\[END\]/$chunk_end/g;
 
-    # Execute query
     &log($chunk_position, $chunk_percentage, $chunk_eta, $chunk_start, $chunk_end);
-    &debug($sql);
-
-    $sth = $dbh->prepare($sql);
-    $sth->execute or die "SQL: $sql\nSQL Error: $DBI::errstr\n";
-    $row_affected += $sth->rows;
-
-    &debug("Rows Matched: " . $sth->rows);
+    $row_affected += &execute_chunk($sql);
 
     # Wait N seconds
     Time::HiRes::sleep($opt{sleep});
@@ -410,8 +412,26 @@ sub usage {
   die @_, $OPTIONS;
 }
 
-sub chunk {
+# Execute one chunk and return the rows affected (matched). With --dry-run the
+# SQL is only printed: nothing is executed, so no rows are locked or changed.
+sub execute_chunk {
+  my ($sql) = @_;
 
+  if ($opt{'dry-run'}) {
+    print ' ' x 23;
+    print "Dry-run: $sql\n";
+    return 0;
+  }
+
+  &debug($sql);
+
+  my $sth = $dbh->prepare($sql);
+  $sth->execute or die "SQL: $sql\nSQL Error: $DBI::errstr\n";
+
+  my $rows = $sth->rows;
+  &debug("Rows Matched: " . $rows);
+
+  return $rows > 0 ? $rows : 0;
 }
 
 sub summary {
