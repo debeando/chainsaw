@@ -107,6 +107,17 @@ shell history; prefer the other two.
 `--dry-run` prints the SQL of each chunk without executing it. Nothing is
 locked or changed.
 
+## Output
+
+Each chunk prints one line after it runs, ending with the rows it affected
+(`-` with `--dry-run`), and the run ends with the total:
+
+```
+2026/12/16 19:09:49 -- Chunk: 1/5,  20%, ETA: 00:00:00 (  1, 100), Rows affected: 67
+2026/12/16 19:09:49 -- Chunk: 2/5,  40%, ETA: 00:00:00 (101, 200), Rows affected: 67
+2026/12/16 19:09:49 -- Chunk Summary: Total rows affected: 134
+```
+
 ## Count rows before changing them
 
 The summary line `Total rows affected` counts the rows returned by a `SELECT`,

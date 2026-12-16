@@ -330,8 +330,7 @@ if ($file_ids_count > 0) {
       $sql =~ s/\[TABLE\]/$table/g;
       $sql =~ s/\[FILE_IDS\]/$in/g;
 
-      &log($chunk_position, $chunk_percentage, $chunk_eta, $chunk_start, $chunk_end);
-      $row_affected += &execute_chunk($sql);
+      $row_affected += &run_chunk($sql, $chunk_position, $chunk_percentage, $chunk_eta, $chunk_start, $chunk_end);
 
       # Wait N seconds
       Time::HiRes::sleep($opt{sleep});
@@ -388,8 +387,7 @@ if ($file_ids_count > 0) {
     $sql =~ s/\[START\]/$chunk_start/g;
     $sql =~ s/\[END\]/$chunk_end/g;
 
-    &log($chunk_position, $chunk_percentage, $chunk_eta, $chunk_start, $chunk_end);
-    $row_affected += &execute_chunk($sql);
+    $row_affected += &run_chunk($sql, $chunk_position, $chunk_percentage, $chunk_eta, $chunk_start, $chunk_end);
 
     # Wait N seconds
     Time::HiRes::sleep($opt{sleep});
@@ -412,16 +410,28 @@ sub usage {
   die @_, $OPTIONS;
 }
 
-# Execute one chunk and return the rows affected (matched). With --dry-run the
-# SQL is only printed: nothing is executed, so no rows are locked or changed.
-sub execute_chunk {
-  my ($sql) = @_;
+# Execute one chunk, then print its log line ending with the rows affected, and
+# return them. With --dry-run the SQL is only printed: nothing is executed, so no
+# rows are locked or changed, and the log line shows "-".
+sub run_chunk {
+  my ($sql, @log) = @_;
 
   if ($opt{'dry-run'}) {
+    &log(@log, '-');
     print ' ' x 23;
     print "Dry-run: $sql\n";
     return 0;
   }
+
+  my $rows = &execute_chunk($sql);
+  &log(@log, $rows);
+
+  return $rows;
+}
+
+# Execute one chunk and return the rows affected (matched).
+sub execute_chunk {
+  my ($sql) = @_;
 
   &debug($sql);
 
@@ -458,7 +468,7 @@ sub debug {
 }
 
 sub log {
-  my ($chunk, $percentage, $eta, $start, $end) = @_;
+  my ($chunk, $percentage, $eta, $start, $end, $rows) = @_;
   my ($sec,$min,$hour,$mday,$mon,$year,$wday,$yday,$isdst) = localtime();
 
   my $timestamp;
@@ -477,5 +487,5 @@ sub log {
   $timestamp  = strftime "%Y/%m/%d %H:%M:%S", localtime;
   $eta        = "$hours:$minutes:$seconds";
 
-  print "$timestamp -- Chunk: $chunk/$chunk_total, $percentage%, ETA: $eta ($start, $end)\n";
+  print "$timestamp -- Chunk: $chunk/$chunk_total, $percentage%, ETA: $eta ($start, $end), Rows affected: $rows\n";
 }
