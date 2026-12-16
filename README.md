@@ -4,58 +4,17 @@ MySQL Tool to modify big lot of data on table without blocking. The secret is mo
 
 ## Install
 
-Requires Perl with the DBI and DBD::mysql modules:
+Requires Go 1.26 or later:
 
 ```
-# Debian/Ubuntu
-apt-get install libdbi-perl libdbd-mysql-perl
-# RHEL/CentOS/Amazon Linux
-yum install perl-DBI perl-DBD-MySQL
+go install github.com/debeando/mysql-chunker@latest
 ```
 
-### macOS
-
-Install the modules in `~/perl5` with the system Perl, without sudo. DBD::mysql
-is compiled against the MySQL 8.4 client from Homebrew. DBI is installed too
-because the one in macOS has no headers (`DBIXS.h`) to compile DBD::mysql.
+Or build it from a clone:
 
 ```
-brew install cpanminus mysql-client@8.4
-export PATH="$(brew --prefix mysql-client@8.4)/bin:$PATH"
-# Libraries that libmysqlclient links to (check with: otool -L $(brew --prefix mysql-client@8.4)/lib/libmysqlclient.dylib)
-export LIBRARY_PATH="$(brew --prefix openssl@4)/lib:$(brew --prefix zstd)/lib"
-cpanm --local-lib=~/perl5 local::lib
-eval "$(perl -I ~/perl5/lib/perl5 -Mlocal::lib)"
-cpanm --local-lib=~/perl5 --notest DBI DBD::mysql
-perl -MDBI -MDBD::mysql -e 'print "DBI $DBI::VERSION, DBD::mysql $DBD::mysql::VERSION\n"'
+go build -o mysql-chunker .
 ```
-
-Load `~/perl5` in every new shell (or add the line to `~/.zshrc` / `~/.bash_profile`):
-
-```
-eval "$(perl -I ~/perl5/lib/perl5 -Mlocal::lib)"
-```
-
-Common errors:
-
-- `Can't link/include C library 'zstd', 'ssl', 'crypto'`: `LIBRARY_PATH` is
-  missing or points to another OpenSSL version than the one `libmysqlclient` uses.
-- `fatal error: 'DBIXS.h' file not found`: DBI is not installed in `~/perl5`.
-- `Can't locate DBD/mysql.pm`: the `eval "$(perl ... -Mlocal::lib)"` line was
-  not run in this shell.
-- macOS may print `loading libssl in an unsafe way`. It is a warning only.
-
-Alternative without installing modules, with Docker:
-
-```
-docker build -t mysql-chunker-perl - <<'EOF'
-FROM debian:bookworm-slim
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libdbd-mysql-perl && rm -rf /var/lib/apt/lists/*
-EOF
-docker run --rm -it -v "$PWD":/c mysql-chunker-perl perl /c/mysql-chunker --host=host.docker.internal ...
-```
-
-Tested on macOS with Perl 5.34.1, mysql-client@8.4 8.4.13, DBI 1.656 and DBD::mysql 5.014.
 
 ## Usage
 
@@ -128,9 +87,35 @@ number of rows that will be changed:
 SELECT id FROM [TABLE] WHERE id BETWEEN [START] AND [END] AND status <> 1
 ```
 
+## Interrupt
+
+Ctrl+C stops the run between chunks and prints the rows affected so far. Use
+`--start` to resume.
+
 ## Notes
 
 - Each chunk is one statement with autocommit.
 - A chunk interrupted with Ctrl+C can still finish and commit on the server.
   Write templates that are safe to run twice, for example by repeating the
   condition that selects the rows to change.
+- `--host` always connects over TCP, also with `localhost`.
+
+## Development
+
+```
+go test ./...
+```
+
+The tests in `main_test.go` and `internal/mysql` need a MySQL server and are
+skipped without one. Each test creates its own schema and drops it at the end:
+
+```
+MYSQL_TEST_DSN='root:admin@tcp(127.0.0.1:3306)/' go test -race ./...
+```
+
+Code layout:
+
+- `main.go`, `flags.go`: command line and wiring.
+- `internal/chunker`: chunk plan, IDs file, SQL template and the loop. No MySQL.
+- `internal/logger`: log lines.
+- `internal/mysql`: MySQL executor.
