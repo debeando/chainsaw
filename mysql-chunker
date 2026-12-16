@@ -3,7 +3,7 @@
 # -*- coding: utf-8 -*-
 # vi: set ft=perl :
 #
-# MySQL Data Chunk Script
+# MySQL Chunker
 #
 # The most popular DBA script for MySQL who; Percona ToolKit, MySQL Utilities,
 # MyTop, InnoTOP, and MySQLTuner is written in Perl, because I chose that.
@@ -68,7 +68,7 @@ if ( $@ ) {
 our $VERSION = '0.4.0';
 my $OPTIONS = <<"_OPTIONS";
 
-MySQL Data Chunk Script
+MySQL Chunker
 
 $0 Ver $VERSION
 

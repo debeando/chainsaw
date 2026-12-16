@@ -1,4 +1,4 @@
-# Chainsaw
+# mysql-chunker
 
 MySQL Tool to modify big lot of data on table without blocking. The secret is modify by chunks and wait between chunks.
 
@@ -48,11 +48,11 @@ Common errors:
 Alternative without installing modules, with Docker:
 
 ```
-docker build -t chainsaw-perl - <<'EOF'
+docker build -t mysql-chunker-perl - <<'EOF'
 FROM debian:bookworm-slim
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libdbd-mysql-perl && rm -rf /var/lib/apt/lists/*
 EOF
-docker run --rm -it -v "$PWD":/c chainsaw-perl perl /c/mysql_data_chunk --host=host.docker.internal ...
+docker run --rm -it -v "$PWD":/c mysql-chunker-perl perl /c/mysql-chunker --host=host.docker.internal ...
 ```
 
 Tested on macOS with Perl 5.34.1, mysql-client@8.4 8.4.13, DBI 1.656 and DBD::mysql 5.014.
@@ -65,14 +65,14 @@ We have two cases to modify data:
 
 ```
 export MYSQL_PWD=admin
-./mysql_data_chunk --host=127.0.0.1 \
-                   --user=root \
-                   --schema=demo \
-                   --table=foo \
-                   --key=id \
-                   --template=examples/template_1.tsql \
-                   --chunk=100 \
-                   --sleep=0.2
+./mysql-chunker --host=127.0.0.1 \
+                --user=root \
+                --schema=demo \
+                --table=foo \
+                --key=id \
+                --template=examples/template_1.tsql \
+                --chunk=100 \
+                --sleep=0.2
 ```
 
 `--start` and `--end` limit the range of IDs, both inclusive. They are applied
@@ -82,15 +82,15 @@ Use `--start` to resume an interrupted run.
 ### Case 2: chunks from a file of IDs
 
 ```
-./mysql_data_chunk --host=127.0.0.1 \
-                   --user=root \
-                   --ask-pass \
-                   --schema=demo \
-                   --table=foo \
-                   --fileids=examples/ids.txt \
-                   --template=examples/template_2.tsql \
-                   --chunk=100 \
-                   --sleep=0.2
+./mysql-chunker --host=127.0.0.1 \
+                --user=root \
+                --ask-pass \
+                --schema=demo \
+                --table=foo \
+                --fileids=examples/ids.txt \
+                --template=examples/template_2.tsql \
+                --chunk=100 \
+                --sleep=0.2
 ```
 
 Non-numeric lines are ignored. The last batch can be smaller than `--chunk`.
