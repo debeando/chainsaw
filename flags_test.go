@@ -107,9 +107,24 @@ func TestPassword(t *testing.T) {
 	}
 }
 
+func TestGetVersion(t *testing.T) {
+	old := version
+	t.Cleanup(func() { version = old })
+
+	version = "v1.2.3"
+	if got := getVersion(); got != "v1.2.3" {
+		t.Errorf("getVersion() = %q, want v1.2.3", got)
+	}
+
+	version = ""
+	if got := getVersion(); got == "" {
+		t.Error("getVersion() is empty without ldflags")
+	}
+}
+
 func TestUsage(t *testing.T) {
 	got := usage("mysql-chunker")
-	for _, s := range []string{"mysql-chunker Ver " + version, "Usage: mysql-chunker --schema=", "--fileids=#"} {
+	for _, s := range []string{"mysql-chunker Ver " + getVersion(), "Usage: mysql-chunker --schema=", "--fileids=#"} {
 		if !strings.Contains(got, s) {
 			t.Errorf("usage does not contain %q", s)
 		}

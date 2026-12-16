@@ -5,9 +5,23 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"runtime/debug"
 )
 
-const version = "0.4.0"
+// version is set by the release build with -ldflags "-X main.version=v1.2.3".
+var version = ""
+
+// getVersion returns the release version, the module version with go install,
+// or "dev".
+func getVersion() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
 
 const usageText = `
 MySQL Chunker
@@ -53,7 +67,7 @@ SQL Template Variables:
 `
 
 func usage(program string) string {
-	return fmt.Sprintf(usageText, program, version)
+	return fmt.Sprintf(usageText, program, getVersion())
 }
 
 // errHelp is returned by parseFlags for -? and --help.

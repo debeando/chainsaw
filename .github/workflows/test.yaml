@@ -1,0 +1,47 @@
+name: Test
+
+on: [push]
+
+jobs:
+  test:
+    name: Check code quality and run tests
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: admin
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -padmin"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+    env:
+      MYSQL_TEST_DSN: root:admin@tcp(127.0.0.1:3306)/
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Go
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+
+    - name: Deadcode
+      run: go run golang.org/x/tools/cmd/deadcode@latest ./...
+
+    - name: Format
+      run: diff -u <(echo -n) <(gofmt -d ./)
+
+    - name: Suspicious constructs
+      run: go vet ./...
+
+    - name: Build
+      run: go build -v ./...
+
+    - name: Test
+      run: go test -v -race ./...

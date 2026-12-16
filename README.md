@@ -10,6 +10,8 @@ Requires Go 1.26 or later:
 go install github.com/debeando/mysql-chunker@latest
 ```
 
+Or download a binary from the [releases](https://github.com/debeando/mysql-chunker/releases).
+
 Or build it from a clone:
 
 ```
@@ -111,6 +113,17 @@ skipped without one. Each test creates its own schema and drops it at the end:
 
 ```
 MYSQL_TEST_DSN='root:admin@tcp(127.0.0.1:3306)/' go test -race ./...
+```
+
+## Release
+
+Pushing a tag `v*` runs [GoReleaser](https://goreleaser.com) in GitHub Actions,
+which publishes a GitHub release with binaries for macOS and Linux (amd64 and
+arm64) and their checksums:
+
+```
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 Code layout:
